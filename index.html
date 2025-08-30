@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>契約書アップロード & 署名 & 送付案内</title>
+
+  <style>
+    :root { --bg:#0f172a; --panel:#111827; --ink:#e5e7eb; --muted:#94a3b8; --accent:#22c55e; --danger:#ef4444; }
+    *{ box-sizing:border-box; }
+    body{ margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans JP",sans-serif; }
+    header{ padding:18px; background:#0b1224; border-bottom:1px solid #1f2937; position:sticky; top:0; z-index:5; }
+    h1{ margin:0; font-size:18px; letter-spacing:.04em; }
+    main{ max-width:980px; margin:20px auto 60px; padding:0 16px; }
+    .card{ background:var(--panel); border:1px solid #1f2937; border-radius:16px; padding:18px; margin-bottom:16px; }
+    .grid{ display:grid; gap:16px; }
+    @media (min-width:860px){ .grid-2{ grid-template-columns:1fr 1fr; } }
+    label{ font-size:12px; color:var(--muted); display:block; margin-bottom:6px; }
+    input[type="text"],input[type="email"],input[type="tel"],input[type="number"],input[type="date"],textarea,input[type="file"]{
+      width:100%; padding:12px 14px; border-radius:12px; border:1px solid #374151; background:#0b1020; color:var(--ink);
+    }
+    textarea{ min-height:120px; resize:vertical; }
+    .row{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    button{ appearance:none; border:none; border-radius:12px; padding:10px 14px; background:#1f2937; color:var(--ink); cursor:pointer; }
+    button:hover{ background:#273244; }
+    button.primary{ background:var(--accent); color:#0b1020; font-weight:700; }
+    button.ghost{ background:#0b1020; border:1px solid #374151; }
+    button.danger{ background:var(--danger); color:#0b1020; font-weight:700; }
+    canvas{ background:#0b1020; border:1px dashed #374151; border-radius:12px; width:100%; height:220px; touch-action:none; }
+    .preview{ border:1px solid #374151; border-radius:12px; overflow:hidden; display:none; }
+    .preview iframe{ width:100%; height:420px; background:#0b1020; border:0; }
+    a.pill{ display:inline-flex; gap:6px; align-items:center; padding:6px 10px; border-radius:999px; background:#0b1020; border:1px solid #374151; font-size:12px; text-decoration:none; color:var(--ink); }
+    .muted{ color:var(--muted); font-size:12px; }
+  </style>
+
+  <!-- pdf-lib -->
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+</head>
+<body>
+  <header><h1>契約書アップロード → 署名 → PDF生成 → 送付案内</h1></header>
+  <main>
+    <!-- Step 1 -->
+    <section class="card" id="step1">
+      <h2>1) 契約書PDFをアップロード</h2>
+      <input type="file" id="pdfFile" accept="application/pdf" />
+      <p class="muted">選択後、自動で Step2 に進みます（10MB以下推奨）。</p>
+    </section>
+
+    <!-- Step 2 -->
+    <section class="card" id="step2" style="display:none;">
+      <h2>2) 契約者情報の入力と署名</h2>
+      <div class="grid grid-2">
+        <div><label>生年月日</label><input type="date" id="birthdate" /></div>
+        <div><label>住所</label><input type="text" id="address" /></div>
+        <div><label>メールアドレス</label><input type="email" id="email" /></div>
+        <div><label>電話番号</label><input type="tel" id="phone" /></div>
+        <div>
+          <label>最低配信日数</label>
+          <input type="number" id="minDays" placeholder="日数" />
+          <button type="button" class="ghost" onclick="setNoLimit('days')">定めない</button>
+          <div id="daysDisplay" class="muted"></div>
+        </div>
+        <div>
+          <label>最低配信時間</label>
+          <input type="number" id="minHours" placeholder="時間" />
+          <button type="button" class="ghost" onclick="setNoLimit('hours')">定めない</button>
+          <div id="hoursDisplay" class="muted"></div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <label>氏名（手書きサイン）</label>
+        <canvas id="sigPad" width="800" height="220"></canvas>
+        <div class="row" style="margin-top:8px;"><button class="ghost" id="clearSig" type="button">クリア</button></div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <label>苗字（押印用）</label>
+        <input type="text" id="sealName" placeholder="例：伊藤" />
+        <button class="danger" type="button" onclick="makeSeal()">押印</button>
+        <canvas id="sealCanvas" width="80" height="80" style="width:80px;height:80px;"></canvas>
+      </div>
+
+      <div class="row" style="margin-top:12px;">
+        <button class="primary" id="goStep3" type="button">次へ（PDFへ反映）</button>
+      </div>
+    </section>
+
+    <!-- Step 3 -->
+    <section class="card" id="step3" style="display:none;">
+      <h2>3) PDFへ反映</h2>
+      <div class="row">
+        <button id="applyBtn" class="primary" type="button">PDF生成</button>
+        <span id="applyStatus"></span>
+      </div>
+      <div class="row" style="margin:8px 0;">
+        <label class="muted">反映先ページ（1始まり・空欄=最終ページ）</label>
+        <input id="targetPage" type="number" min="1" placeholder="例: 11" style="max-width:120px;">
+      </div>
+
+      <!-- プレビューとStep3のDLリンク（任意） -->
+      <div class="preview" id="pdfPreview"><iframe id="pdfFrame" title="プレビュー"></iframe></div>
+      <div class="row" style="margin-top:8px;">
+        <a id="downloadLink" class="pill" href="#" download="signed.pdf" style="display:none;">PDFをダウンロード</a>
+      </div>
+    </section>
+
+    <!-- Step4 -->
+    <section class="card" id="step4" style="display:none;">
+      <h2>4) メール送付</h2>
+      <p>① まず下の <b>PDFをダウンロード</b> を押してください。</p>
+
+      <div class="row" style="margin:8px 0;">
+        <a id="downloadLinkStep4" class="pill" href="#" download="signed.pdf" style="display:none;">
+          PDFをダウンロード
+        </a>
+      </div>
+
+      <p>② 次の内容でメール送付（添付は手動）。</p>
+      <div>
+        <label>宛先</label>
+        <input type="text" value="noigrit@gmail.com" readonly>
+      </div>
+      <div>
+        <label>件名</label>
+        <input type="text" value="【契約書締結の連絡】" readonly>
+      </div>
+      <div>
+        <label>本文</label>
+        <textarea id="mailBodyPreview" readonly></textarea>
+      </div>
+      <p style="font-size:12px;">※ 開いたメールに <code>signed.pdf</code> を添付して送信してください。</p>
+    </section>
+  </main>
+
+<script>
+let originalPdfBytes;
+let lastPdfBlob = null; // 生成済みPDF（最新）を保持
+const { PDFDocument } = PDFLib;
+
+/* ステップ表示 */
+function setStep(n){
+  [1,2,3,4].forEach(i=>{
+    const s=document.getElementById('step'+i);
+    if(s) s.style.display = (i===n ? '' : 'none');
+  });
+}
+
+/* 定めないボタン */
+function setNoLimit(type){
+  if(type==='days'){ document.getElementById('daysDisplay').textContent='◯定めない'; document.getElementById('minDays').value=''; }
+  if(type==='hours'){ document.getElementById('hoursDisplay').textContent='◯定めない'; document.getElementById('minHours').value=''; }
+}
+
+/* 押印（赤い丸＋縦書き） */
+function makeSeal(){
+  const name=(document.getElementById('sealName').value||'').trim();
+  const c=document.getElementById('sealCanvas'); const ctx=c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.strokeStyle='#e11d48'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(40,40,35,0,Math.PI*2); ctx.stroke();
+  ctx.fillStyle='#e11d48'; ctx.font='20px sans-serif'; ctx.textAlign='center';
+  const chars=name.split(''); const startY=40-(chars.length-1)*10;
+  chars.forEach((ch,i)=>ctx.fillText(ch,40,startY+i*20));
+}
+
+/* PDF選択 → ヘッダ検証 → Step2 */
+document.getElementById('pdfFile').addEventListener('change', async (e)=>{
+  const f=e.target.files?.[0]; if(!f) return;
+  const isPdfMime=f.type==='application/pdf';
+  const isPdfExt=f.name.toLowerCase().endsWith('.pdf');
+  if(!isPdfMime && !isPdfExt){ alert('PDF（.pdf）を選択してください'); e.target.value=''; return; }
+  const bytes=await f.arrayBuffer();
+  const head=new Uint8Array(bytes.slice(0,5));
+  const ok=head.length===5 && head[0]===0x25 && head[1]===0x50 && head[2]===0x44 && head[3]===0x46 && head[4]===0x2D;
+  if(!ok){ alert('選択したファイルはPDFとして認識できません（%PDF- ヘッダなし）。'); e.target.value=''; return; }
+  originalPdfBytes=bytes; setStep(2);
+});
+
+/* サイン描画（実線） */
+const sigCanvas=document.getElementById('sigPad'); const sigCtx=sigCanvas.getContext('2d');
+sigCtx.lineWidth=2.2; sigCtx.lineCap='round'; sigCtx.lineJoin='round';sigCtx.strokeStyle='#000000';
+let drawing=false;
+function pos(e){ const r=sigCanvas.getBoundingClientRect(); const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left; const y=(e.touches?e.touches[0].clientY:e.clientY)-r.top; return {x,y}; }
+sigCanvas.addEventListener('mousedown',e=>{ drawing=true; const p=pos(e); sigCtx.beginPath(); sigCtx.moveTo(p.x,p.y); });
+window.addEventListener('mouseup',()=>drawing=false);
+sigCanvas.addEventListener('mousemove',e=>{ if(!drawing) return; const p=pos(e); sigCtx.lineTo(p.x,p.y); sigCtx.stroke(); });
+sigCanvas.addEventListener('touchstart',e=>{ e.preventDefault(); drawing=true; const p=pos(e); sigCtx.beginPath(); sigCtx.moveTo(p.x,p.y); }, {passive:false});
+sigCanvas.addEventListener('touchmove',e=>{ e.preventDefault(); if(!drawing) return; const p=pos(e); sigCtx.lineTo(p.x,p.y); sigCtx.stroke(); }, {passive:false});
+sigCanvas.addEventListener('touchend',()=>{ drawing=false; }, {passive:false});
+document.getElementById('clearSig').addEventListener('click',()=>sigCtx.clearRect(0,0,sigCanvas.width,sigCanvas.height));
+
+/* Step2 → Step3 */
+document.getElementById('goStep3').addEventListener('click',()=>{
+  setStep(3);
+  document.getElementById('pdfPreview').style.display='none';
+  document.getElementById('downloadLink').style.display='none';
+});
+
+/* 日本語テキスト→PNG→PDF貼付（WinAnsi回避） */
+async function drawJP(pdfDoc, page, text, x, y, fontSize=12, color='#111'){
+  if(!text) return;
+  const scale=2;
+  const tmp=document.createElement('canvas');
+  const tctx=tmp.getContext('2d');
+  tctx.font=`${fontSize*scale}px sans-serif`;
+  const w=Math.ceil(tctx.measureText(text).width)+8, h=Math.ceil(fontSize*scale*1.4);
+  const c=document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx=c.getContext('2d'); ctx.font=`${fontSize*scale}px sans-serif`; ctx.fillStyle=color; ctx.textBaseline='top'; ctx.fillText(text,0,0);
+  const bytes=await fetch(c.toDataURL('image/png')).then(r=>r.arrayBuffer());
+  const img=await pdfDoc.embedPng(bytes);
+  page.drawImage(img,{ x, y: y-(h/scale)+fontSize, width:w/scale, height:h/scale });
+}
+
+/* ISO日付→1993年7月4日 */
+function ymdToJa(iso){
+  if(!iso) return '';
+  const [y,m,d]=iso.split('-').map(n=>parseInt(n,10));
+  if(!y||!m||!d) return iso;
+  return `${y}年${m}月${d}日`;
+}
+
+/* 本文テンプレ（氏名テキストなしで固定文） */
+function buildMailBody(){
+  return `契約書（PDF）をお送りします。添付のPDFをご確認ください。
+署名はPDF内の手書きサイン欄をご確認ください。
+
+よろしくお願いいたします。`;
+}
+
+/* PDF生成 */
+document.getElementById('applyBtn').addEventListener('click', async ()=>{
+  const status=document.getElementById('applyStatus');
+  try{
+    if(!originalPdfBytes){ status.textContent='エラー: PDFがアップロードされていません。'; return; }
+
+    const pdfDoc=await PDFDocument.load(originalPdfBytes);
+
+    // 反映先ページ選択（空=最終）
+    const pages=pdfDoc.getPages(); const total=pages.length;
+    const pageInput=(document.getElementById('targetPage')?.value||'').trim();
+    const targetIndex = pageInput ? Math.min(Math.max(parseInt(pageInput,10)-1,0), total-1) : (total-1);
+    const page=pages[targetIndex];
+
+    // ====== 入力値 ======
+    const birthdate=(document.getElementById('birthdate').value||'').trim();
+    const address=(document.getElementById('address').value||'').trim();
+    const email=(document.getElementById('email').value||'').trim();
+    const phone=(document.getElementById('phone').value||'').trim();
+    const daysLabel=document.getElementById('daysDisplay').textContent.trim();
+    const hoursLabel=document.getElementById('hoursDisplay').textContent.trim();
+    const minDays=(daysLabel || (document.getElementById('minDays').value? `${document.getElementById('minDays').value}日` : '定めない'));
+    const minHours=(hoursLabel || (document.getElementById('minHours').value? `${document.getElementById('minHours').value}時間` : '定めない'));
+
+    // ====== 配置座標（A4縦の比率ベース） ======
+    // 原点は左下。Yは上ほど大きい。
+    const W = page.getWidth();
+    const H = page.getHeight();
+
+    const LEFT      = 70;
+    const RIGHT_PAD = 120;
+    const TABLE_TOP = H - 250;   // （本人）氏名行の基準
+    const ROW_H     = 42;
+
+    const Y_NAME   = TABLE_TOP - 26;
+    const Y_ADDR   = Y_NAME - ROW_H;
+    const Y_BIRTH  = Y_ADDR - ROW_H;
+    const Y_MAIL   = Y_BIRTH - ROW_H;
+    const Y_TEL    = Y_MAIL - ROW_H;
+
+    const MIN_TOP      = H - 510;
+    const Y_MIN_DAYS   = MIN_TOP - 30;
+    const Y_MIN_HOURS  = Y_MIN_DAYS - ROW_H;
+    const COL_MID      = LEFT + 210;
+
+    const SEAL_X = W - RIGHT_PAD;
+    const SEAL_Y = Y_NAME + 12;
+
+    const SIGN_X = LEFT;
+    const SIGN_Y = Y_NAME - 18;
+    const SIGN_W = 260;
+    const SIGN_H = 46;
+
+    // ====== テキスト描画（WinAnsi回避で画像化） ======
+    await drawJP(pdfDoc, page, `住所: ${address}`,                LEFT,    Y_ADDR,      12);
+    await drawJP(pdfDoc, page, `生年月日: ${ymdToJa(birthdate)}`, LEFT,    Y_BIRTH,     12);
+    await drawJP(pdfDoc, page, `メール: ${email}`,                 LEFT,    Y_MAIL,      12);
+    await drawJP(pdfDoc, page, `電話: ${phone}`,                   LEFT,    Y_TEL,       12);
+    await drawJP(pdfDoc, page, `最低配信日数: ${minDays}`,        COL_MID, Y_MIN_DAYS,  12);
+    await drawJP(pdfDoc, page, `最低配信時間: ${minHours}`,       COL_MID, Y_MIN_HOURS, 12);
+
+    // ====== 手書きサイン（氏名欄） ======
+    {
+      const sigBytes  = await fetch(document.getElementById('sigPad').toDataURL('image/png')).then(r=>r.arrayBuffer());
+      const sigImage  = await pdfDoc.embedPng(sigBytes);
+      page.drawImage(sigImage, { x: SIGN_X, y: SIGN_Y, width: SIGN_W, height: SIGN_H });
+    }
+
+    // ====== 押印（氏名欄右端） ======
+    {
+      const sealBytes = await fetch(document.getElementById('sealCanvas').toDataURL('image/png')).then(r=>r.arrayBuffer());
+      const sealImage = await pdfDoc.embedPng(sealBytes);
+      page.drawImage(sealImage, { x: SEAL_X, y: SEAL_Y, width: 40, height: 40 });
+    }
+
+    // ====== 保存→Blob→プレビュー更新 ======
+    const pdfBytes = await pdfDoc.save();
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    lastPdfBlob = blob;
+
+    const previewUrl = URL.createObjectURL(blob);
+    document.getElementById('pdfFrame').src = previewUrl;
+    document.getElementById('pdfPreview').style.display = 'block';
+
+    // DLリンク表示（Step3/Step4）
+    document.getElementById('downloadLink').style.display = 'inline-flex';
+    document.getElementById('downloadLinkStep4').style.display = 'inline-flex';
+
+    // メール本文セット & Step4へ
+    document.getElementById('mailBodyPreview').value = buildMailBody();
+    setStep(4);
+
+    status.textContent = 'PDFに反映しました。';
+  }catch(err){
+    console.error(err);
+    status.textContent='エラー: '+(err.message||'不明なエラー');
+  }
+});
+
+/* ダウンロード時に毎回URLを作る（壊れ防止） */
+function wireDownloadLink(id){
+  const dl=document.getElementById(id);
+  if(!dl) return;
+  dl.addEventListener('click',(e)=>{
+    if(!lastPdfBlob){
+      e.preventDefault();
+      alert('先に Step3 でPDFを生成してください。');
+      return;
+    }
+    const url=URL.createObjectURL(lastPdfBlob);
+    dl.href=url;
+    dl.download='signed.pdf';
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  });
+}
+wireDownloadLink('downloadLink');       // Step3
+wireDownloadLink('downloadLinkStep4');  // Step4
+
+/* 初期表示 */
+setStep(1);
+</script>
+</body>
+</html>
