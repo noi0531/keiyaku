@@ -31,8 +31,6 @@
     .preview iframe{ width:100%; height:420px; background:#0b1020; border:0; }
     a.pill{ display:inline-flex; gap:6px; align-items:center; padding:6px 10px; border-radius:999px; background:#0b1020; border:1px solid #374151; font-size:12px; text-decoration:none; color:var(--ink); }
     .muted{ color:var(--muted); font-size:12px; }
-    .hint{ font-size:12px; color:#9ca3af; }
-    .mini{ max-width:120px; }
   </style>
 
   <!-- pdf-lib -->
@@ -91,30 +89,9 @@
     <!-- Step 3 -->
     <section class="card" id="step3" style="display:none;">
       <h2>3) PDFへ反映</h2>
-
       <div class="row">
         <button id="applyBtn" class="primary" type="button">PDF生成</button>
         <span id="applyStatus"></span>
-      </div>
-
-      <div class="row" style="margin:8px 0;">
-        <label class="muted">反映先ページ（1始まり・空欄=最終ページ）</label>
-        <input id="targetPage" type="number" min="1" placeholder="例: 11" class="mini">
-      </div>
-
-      <!-- ◯ 位置の微調整 -->
-      <div class="row" style="margin:8px 0;">
-        <div>
-          <label>「定めない」◯ のX座標（<span class="hint">日数</span>）</label>
-          <input id="daysCircleX" type="number" placeholder="空欄=自動" class="mini">
-        </div>
-        <div>
-          <label>「定めない」◯ のX座標（<span class="hint">時間</span>）</label>
-          <input id="hoursCircleX" type="number" placeholder="空欄=自動" class="mini">
-        </div>
-        <div style="align-self:flex-end;">
-          <span class="hint">※ 少しずつ増減して、プレビューで位置合わせできます</span>
-        </div>
       </div>
 
       <div class="preview" id="pdfPreview"><iframe id="pdfFrame" title="プレビュー"></iframe></div>
@@ -159,6 +136,14 @@ const { PDFDocument } = PDFLib;
 // --- 「定めない」選択フラグ ---
 let noDays = false;
 let noHours = false;
+
+/* === 固定配置パラメータ（必要なら数値だけ書き換え）================== */
+// PDFページ座標のX位置（左下原点）。“定めない”左のチェック欄に重なる想定。
+const FIXED_DAYS_CIRCLE_X  = 70 + 100;  // LEFT + offset
+const FIXED_HOURS_CIRCLE_X = 70 + 100;  // LEFT + offset
+const CIRCLE_FONT   = 18;
+const CIRCLE_Y_SHIFT= 8;   // 行の中央に合うよう微調整
+/* ===================================================================== */
 
 /* ステップ表示 */
 function setStep(n){
@@ -268,9 +253,9 @@ document.getElementById('applyBtn').addEventListener('click', async ()=>{
 
     // 反映先ページ選択（空=最終）
     const pages=pdfDoc.getPages(); const total=pages.length;
-    const pageInput=(document.getElementById('targetPage')?.value||'').trim();
-    const targetIndex = pageInput ? Math.min(Math.max(parseInt(pageInput,10)-1,0), total-1) : (total-1);
-    const page=pages[targetIndex];
+    const page=pages[(document.getElementById('targetPage')?.value||'').trim()
+                      ? Math.min(Math.max(parseInt(document.getElementById('targetPage').value,10)-1,0), total-1)
+                      : (total-1)];
 
     // ====== 入力値 ======
     const birthdate=(document.getElementById('birthdate').value||'').trim();
@@ -278,23 +263,17 @@ document.getElementById('applyBtn').addEventListener('click', async ()=>{
     const email=(document.getElementById('email').value||'').trim();
     const phone=(document.getElementById('phone').value||'').trim();
 
-    // フラグを再評価（数値が入っていれば優先）
+    // 数値が入れば「定めない」フラグをオフ
     if(document.getElementById('minDays').value) noDays = false;
     if(document.getElementById('minHours').value) noHours = false;
 
-    const daysLabel=document.getElementById('daysDisplay').textContent.trim();
-    const hoursLabel=document.getElementById('hoursDisplay').textContent.trim();
-    const minDaysValue=document.getElementById('minDays').value;
-    const minHoursValue=document.getElementById('minHours').value;
-
-    // ====== 配置座標（A4縦の比率ベース） ======
-    // 原点は左下。Yは上ほど大きい。
+    // ====== 座標（A4縦の比率ベース） ======
     const W = page.getWidth();
     const H = page.getHeight();
 
     const LEFT      = 70;
     const RIGHT_PAD = 120;
-    const TABLE_TOP = H - 250;   // （本人）氏名行の基準
+    const TABLE_TOP = H - 250;
     const ROW_H     = 42;
 
     const Y_NAME   = TABLE_TOP - 26;
@@ -304,8 +283,8 @@ document.getElementById('applyBtn').addEventListener('click', async ()=>{
     const Y_TEL    = Y_MAIL - ROW_H;
 
     const MIN_TOP      = H - 510;
-    const Y_MIN_DAYS   = MIN_TOP - 30;         // 「最低配信日数」行
-    const Y_MIN_HOURS  = Y_MIN_DAYS - ROW_H;   // 「最低配信時間」行
+    const Y_MIN_DAYS   = MIN_TOP - 30;
+    const Y_MIN_HOURS  = Y_MIN_DAYS - ROW_H;
     const COL_MID      = LEFT + 210;
 
     const SEAL_X = W - RIGHT_PAD;
@@ -316,69 +295,50 @@ document.getElementById('applyBtn').addEventListener('click', async ()=>{
     const SIGN_W = 260;
     const SIGN_H = 46;
 
-    // ====== テキスト描画（WinAnsi回避で画像化） ======
-    await drawJP(pdfDoc, page, `住所: ${address}`,                LEFT,    Y_ADDR,      12);
-    await drawJP(pdfDoc, page, `生年月日: ${ymdToJa(birthdate)}`, LEFT,    Y_BIRTH,     12);
-    await drawJP(pdfDoc, page, `メール: ${email}`,                 LEFT,    Y_MAIL,      12);
-    await drawJP(pdfDoc, page, `電話: ${phone}`,                   LEFT,    Y_TEL,       12);
+    // ====== 基本項目 ======
+    await drawJP(pdfDoc, page, `${address}`,                LEFT,    Y_ADDR,      12);
+    await drawJP(pdfDoc, page, `${ymdToJa(birthdate)}`, LEFT,    Y_BIRTH,     12);
+    await drawJP(pdfDoc, page, `${email}`,                 LEFT,    Y_MAIL,      12);
+    await drawJP(pdfDoc, page, `${phone}`,                   LEFT,    Y_TEL,       12);
 
-    // ====== 最低配信 日数/時間 の描画ロジック ======
-    // 「定めない」なら ◯ のみ、それ以外はテキストで数値
-    // ◯ の位置はデフォルト自動（おおよそ“定めない”の左あたり）。必要に応じてXだけ微調整可能。
-    const daysCircleXInput = parseFloat((document.getElementById('daysCircleX').value||'').trim());
-    const hoursCircleXInput = parseFloat((document.getElementById('hoursCircleX').value||'').trim());
-
-    // 自動位置の初期値（画像想定に合わせた経験値）
-    const AUTO_DAYS_CIRCLE_X  = LEFT + 350;  // ここを動かすと位置が変わる
-    const AUTO_HOURS_CIRCLE_X = LEFT + 350;
-
-    const CIRCLE_FONT = 16;
-    const CIRCLE_Y_OFFSET = 6;  // 行中央に来るよう微調整
+    // ====== 最低配信 日数/時間 ======
+    const minDaysValue=(document.getElementById('minDays').value||'').trim();
+    const minHoursValue=(document.getElementById('minHours').value||'').trim();
 
     if(noDays){
-      const x = Number.isFinite(daysCircleXInput) ? daysCircleXInput : AUTO_DAYS_CIRCLE_X;
-      await drawJP(pdfDoc, page, '◯', x, Y_MIN_DAYS + CIRCLE_Y_OFFSET, CIRCLE_FONT);
-    }else{
-      const txt = minDaysValue ? `最低配信日数: ${minDaysValue}日` : (daysLabel || '');
-      if(txt) await drawJP(pdfDoc, page, txt, COL_MID, Y_MIN_DAYS, 12);
+      await drawJP(pdfDoc, page, '◯', FIXED_DAYS_CIRCLE_X, Y_MIN_DAYS + CIRCLE_Y_SHIFT, CIRCLE_FONT);
+    }else if(minDaysValue){
+      await drawJP(pdfDoc, page, `最低配信日数: ${minDaysValue}日`, COL_MID, Y_MIN_DAYS, 12);
     }
 
     if(noHours){
-      const x = Number.isFinite(hoursCircleXInput) ? hoursCircleXInput : AUTO_HOURS_CIRCLE_X;
-      await drawJP(pdfDoc, page, '◯', x, Y_MIN_HOURS + CIRCLE_Y_OFFSET, CIRCLE_FONT);
-    }else{
-      const txt = minHoursValue ? `最低配信時間: ${minHoursValue}時間` : (hoursLabel || '');
-      if(txt) await drawJP(pdfDoc, page, txt, COL_MID, Y_MIN_HOURS, 12);
+      await drawJP(pdfDoc, page, '◯', FIXED_HOURS_CIRCLE_X, Y_MIN_HOURS + CIRCLE_Y_SHIFT, CIRCLE_FONT);
+    }else if(minHoursValue){
+      await drawJP(pdfDoc, page, `最低配信時間: ${minHoursValue}時間`, COL_MID, Y_MIN_HOURS, 12);
     }
 
-    // ====== 手書きサイン（氏名欄） ======
+    // ====== 署名・押印 ======
     {
       const sigBytes  = await fetch(document.getElementById('sigPad').toDataURL('image/png')).then(r=>r.arrayBuffer());
       const sigImage  = await pdfDoc.embedPng(sigBytes);
       page.drawImage(sigImage, { x: SIGN_X, y: SIGN_Y, width: SIGN_W, height: SIGN_H });
     }
-
-    // ====== 押印（氏名欄右端） ======
     {
       const sealBytes = await fetch(document.getElementById('sealCanvas').toDataURL('image/png')).then(r=>r.arrayBuffer());
       const sealImage = await pdfDoc.embedPng(sealBytes);
       page.drawImage(sealImage, { x: SEAL_X, y: SEAL_Y, width: 40, height: 40 });
     }
 
-    // ====== 保存→Blob→プレビュー更新 ======
+    // ====== 保存→プレビュー ======
     const pdfBytes = await pdfDoc.save();
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    lastPdfBlob = blob;
-
-    const previewUrl = URL.createObjectURL(blob);
+    lastPdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const previewUrl = URL.createObjectURL(lastPdfBlob);
     document.getElementById('pdfFrame').src = previewUrl;
     document.getElementById('pdfPreview').style.display = 'block';
 
-    // DLリンク表示（Step3/Step4）
     document.getElementById('downloadLink').style.display = 'inline-flex';
     document.getElementById('downloadLinkStep4').style.display = 'inline-flex';
 
-    // メール本文セット & Step4へ
     document.getElementById('mailBodyPreview').value = buildMailBody();
     setStep(4);
 
@@ -389,7 +349,7 @@ document.getElementById('applyBtn').addEventListener('click', async ()=>{
   }
 });
 
-/* ダウンロード時に毎回URLを作る（壊れ防止） */
+/* DLリンク */
 function wireDownloadLink(id){
   const dl=document.getElementById(id);
   if(!dl) return;
@@ -405,8 +365,8 @@ function wireDownloadLink(id){
     setTimeout(()=>URL.revokeObjectURL(url),30000);
   });
 }
-wireDownloadLink('downloadLink');       // Step3
-wireDownloadLink('downloadLinkStep4');  // Step4
+wireDownloadLink('downloadLink');
+wireDownloadLink('downloadLinkStep4');
 
 /* 初期表示 */
 setStep(1);
